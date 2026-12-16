@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Her Garden</title>
+<meta name="description" content="A garden that never wilts — golden hour to a firefly night.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#87b5d6;font-family:Georgia,'Times New Roman',serif}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#ui{position:fixed;inset:0;pointer-events:none;color:#fff;text-shadow:0 2px 18px rgba(0,0,0,.45)}
+#title{position:absolute;top:max(22px,env(safe-area-inset-top));left:0;right:0;text-align:center;transition:opacity 1.2s}
+#title h1{margin:0;font-size:clamp(30px,8vw,54px);font-weight:400;letter-spacing:.04em}
+#title p{margin:6px 0 0;font-style:italic;font-size:clamp(13px,3.6vw,17px);opacity:.92}
+#hint{position:absolute;bottom:max(20px,env(safe-area-inset-bottom));left:0;right:0;text-align:center;font-family:system-ui,sans-serif;font-size:12px;letter-spacing:.14em;text-transform:uppercase;opacity:.85}
+#phase{position:absolute;bottom:max(46px,calc(env(safe-area-inset-bottom) + 26px));left:0;right:0;text-align:center;font-style:italic;font-size:15px;opacity:0;transition:opacity 1s}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script>
+</head><body>
+<canvas id="c"></canvas>
+<div id="ui"><div id="title"><h1>Her Garden</h1><p>she loves flowers… so I coded her a garden that never wilts</p></div>
+<div id="phase"></div><div id="hint">drag to look · scroll to wander · tap a flower</div></div>
+<script type="module">
+import * as THREE from 'three';
+const canvas=document.getElementById('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(0x9fc3dd,30,95);
+const camera=new THREE.PerspectiveCamera(58,1,0.1,300);
+const mobile=Math.min(innerWidth,innerHeight)<700;
+const NF=mobile?520:900, NG=mobile?7000:16000;
+function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+const rand=(a,b)=>a+Math.random()*(b-a);
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)), ss=x=>{x=clamp(x,0,1);return x*x*(3-2*x);};
+const lerp=(a,b,t)=>a+(b-a)*t;
+// lights
+const hemi=new THREE.HemisphereLight(0xcfe8ff,0x4a6b3a,0.95);scene.add(hemi);
+const sunLight=new THREE.DirectionalLight(0xffe3b3,2.2);sunLight.position.set(-18,24,10);scene.add(sunLight);
+const moonLight=new THREE.DirectionalLight(0x9db8ff,0);moonLight.position.set(14,22,-12);scene.add(moonLight);
+// terrain valley
+function groundH(x,z){const d=Math.hypot(x,z);return Math.pow(Math.max(0,d-13)/16,2)*7+Math.sin(x*.22)*Math.cos(z*.19)*.55*(d/28)-1.2*Math.exp(-d*d/180);}
+{
+ const g=new THREE.PlaneGeometry(90,90,90,90);g.rotateX(-Math.PI/2);
+ const pos=g.attributes.position,cols=[];
+ const cA=new THREE.Color(0x5d9c4e),cB=new THREE.Color(0x2f6b3c),cC=new THREE.Color(0x8fbf6a),tmp=new THREE.Color();
+ for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i),h=groundH(x,z);pos.setY(i,h);
+  tmp.copy(cA).lerp(cB,clamp(h/7,0,1)).lerp(cC,Math.random()*.35);cols.push(tmp.r,tmp.g,tmp.b);}
+ g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));g.computeVertexNormals();
+ scene.add(new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1})));
+}
+// flowers: instanced stems, heads (petal discs), centres
+const flowerData=[];
+const palette=[0xe75480,0xf6c453,0xffffff,0xb388eb,0xff8c69,0xe63946,0xf9a8d4,0xfde68a].map(h=>new THREE.Color(h));
+for(let i=0;i<NF;i++){
+ const a=Math.random()*Math.PI*2,r=2+Math.pow(Math.random(),.65)*24;
+ const x=Math.cos(a)*r,z=Math.sin(a)*r*.82,h=rand(.55,1.25);
+ flowerData.push({x,z,y:groundH(x,z),h,s:rand(.75,1.5),c:palette[i%palette.length],phase:Math.random()*6.28,bloom:0});
+}
+const stemMesh=new THREE.InstancedMesh(new THREE.CylinderGeometry(.025,.04,1,5),new THREE.MeshStandardMaterial({color:0x2e7d46,roughness:1}),NF);
+const headGeo=new THREE.SphereGeometry(.22,10,7);headGeo.scale(1,.45,1);
+const headMat=new THREE.MeshStandardMaterial({roughness:.55,emissive:0xffffff,emissiveIntensity:0});
+const headMesh=new THREE.InstancedMesh(headGeo,headMat,NF);
+const centreMesh=new THREE.InstancedMesh(new THREE.SphereGeometry(.09,8,6),new THREE.MeshStandardMaterial({color:0xffd166,roughness:.6,emissive:0xffaa00,emissiveIntensity:0}),NF);
+const dummy=new THREE.Object3D();
+function setFlower(i,sway){
+ const f=flowerData[i],lean=Math.sin(sway+f.phase)*.05,bloom=1+f.bloom*.9;
+ dummy.position.set(f.x,f.y+f.h/2,f.z);dummy.rotation.set(lean,0,lean);dummy.scale.set(1,f.h,1);dummy.updateMatrix();stemMesh.setMatrixAt(i,dummy.matrix);
+ dummy.position.set(f.x+lean*f.h,f.y+f.h,f.z);dummy.rotation.set(0,f.phase,0);dummy.scale.setScalar(f.s*bloom);dummy.updateMatrix();headMesh.setMatrixAt(i,dummy.matrix);
+ dummy.position.y+=.07*f.s;dummy.scale.setScalar(f.s*bloom);dummy.updateMatrix();centreMesh.setMatrixAt(i,dummy.matrix);
+}
+flowerData.forEach((f,i)=>{setFlower(i,0);headMesh.setColorAt(i,f.c);});
+scene.add(stemMesh,headMesh,centreMesh);
+// grass blades
+{
+ const blade=new THREE.ConeGeometry(.035,.55,4);blade.translate(0,.27,0);
+ const grass=new THREE.InstancedMesh(blade,new THREE.MeshStandardMaterial({roughness:1}),NG);
+ const cA=new THREE.Color(0x4c9440),cB=new THREE.Color(0x86c15c),tmp=new THREE.Color();
+ for(let i=0;i<NG;i++){const a=Math.random()*Math.PI*2,r=Math.pow(Math.random(),.6)*28;
+  const x=Math.cos(a)*r,z=Math.sin(a)*r*.85;
+  dummy.position.set(x,groundH(x,z),z);dummy.rotation.set(rand(-.25,.25),Math.random()*3,rand(-.25,.25));
+  dummy.scale.set(1,rand(.7,1.8),1);dummy.updateMatrix();grass.setMatrixAt(i,dummy.matrix);
+  grass.setColorAt(i,tmp.copy(cA).lerp(cB,Math.random()));}
+ scene.add(grass);
+}
+// distant hills + trees silhouettes
+for(let i=0;i<26;i++){const a=i/26*Math.PI*2+rand(-.08,.08),r=rand(34,44);
+ const x=Math.cos(a)*r,z=Math.sin(a)*r;
+ const tree=new THREE.Group();
+ const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.18,.3,2.4,6),new THREE.MeshStandardMaterial({color:0x4a3525}));
+ trunk.position.y=1.2;tree.add(trunk);
+ const canopy=new THREE.Mesh(new THREE.IcosahedronGeometry(rand(1.6,2.6),1),new THREE.MeshStandardMaterial({color:new THREE.Color().setHSL(.33,.45,rand(.2,.32)),flatShading:true}));
+ canopy.position.y=rand(3.2,4.2);tree.add(canopy);
+ tree.position.set(x,groundH(x,z),z);scene.add(tree);
+}
+// sun, moon, stars
+const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(2.4,20,20),new THREE.MeshBasicMaterial({color:0xffdf8e,fog:false}));
+const moonMesh=new THREE.Mesh(new THREE.SphereGeometry(1.7,20,20),new THREE.MeshBasicMaterial({color:0xf4f1de,fog:false,transparent:true,opacity:0}));
+scene.add(sunMesh,moonMesh);
+let starMat;
+{
+ const n=900,p=new Float32Array(n*3);
+ for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,e=rand(.08,1.35),r=120;
+  p[i*3]=Math.cos(a)*Math.cos(e)*r;p[i*3+1]=Math.sin(e)*r;p[i*3+2]=Math.sin(a)*Math.cos(e)*r;}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));
+ starMat=new THREE.PointsMaterial({color:0xffffff,size:.55,transparent:true,opacity:0,fog:false,depthWrite:false});
+ scene.add(new THREE.Points(g,starMat));
+}
+// fireflies -> text
+function textTargets(text,count){
+ const cv=document.createElement('canvas');cv.width=900;cv.height=260;
+ const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.font='italic 150px Georgia';ctx.textAlign='center';ctx.textBaseline='middle';
+ ctx.fillText(text,450,135);
+ const data=ctx.getImageData(0,0,900,260).data,pts=[];
+ for(let y=0;y<260;y+=4)for(let x=0;x<900;x+=4)if(data[(y*900+x)*4+3]>120)pts.push([(x-450)/52,(135-y)/52]);
+ const out=[];
+ for(let i=0;i<count;i++){const p=pts[Math.floor(Math.random()*pts.length)];out.push(new THREE.Vector3(p[0]+rand(-.03,.03),7.6+p[1],-13));}
+ return out;
+}
+const NFF=mobile?420:650;
+const ffHome=[],ffTarget=textTargets('for you',NFF),ffPos=new Float32Array(NFF*3);
+for(let i=0;i<NFF;i++){const a=Math.random()*Math.PI*2,r=rand(2,22);
+ ffHome.push(new THREE.Vector3(Math.cos(a)*r,rand(.6,4.5),Math.sin(a)*r*.8));}
+const ffGeo=new THREE.BufferGeometry();ffGeo.setAttribute('position',new THREE.BufferAttribute(ffPos,3));
+const ffMat=new THREE.PointsMaterial({color:0xffe98a,size:.16,transparent:true,opacity:0,depthWrite:false,blending:THREE.AdditiveBlending});
+scene.add(new THREE.Points(ffGeo,ffMat));
+// hearts
+function heartTexture(){const cv=document.createElement('canvas');cv.width=cv.height=64;const x=cv.getContext('2d');
+ x.fillStyle='#ff8fab';x.beginPath();x.moveTo(32,56);x.bezierCurveTo(2,32,8,6,24,8);x.bezierCurveTo(30,9,32,15,32,18);
+ x.bezierCurveTo(32,15,34,9,40,8);x.bezierCurveTo(56,6,62,32,32,56);x.fill();
+ return new THREE.CanvasTexture(cv);}
+const hearts=[];
+for(let i=0;i<14;i++){const s=new THREE.Sprite(new THREE.SpriteMaterial({map:heartTexture(),transparent:true,opacity:0,depthWrite:false}));
+ s.position.set(rand(-7,7),rand(5.4,10),-12.5);s.scale.setScalar(rand(.35,.7));s.userData.p=Math.random()*6.28;hearts.push(s);scene.add(s);}
+// sky timeline
+const skyKeys=[[0,0x87b5d6],[.3,0xf2b879],[.48,0xe2703a],[.62,0x4a4e8f],[.78,0x141c3f],[1,0x0b1230]].map(([t,h])=>[t,new THREE.Color(h)]);
+function skyAt(t){for(let i=1;i<skyKeys.length;i++){if(t<=skyKeys[i][0]){const [t0,c0]=skyKeys[i-1],[t1,c1]=skyKeys[i];
+ return c0.clone().lerp(c1,ss((t-t0)/(t1-t0)));}}return skyKeys.at(-1)[1].clone();}
+// interaction
+let dragX=0,dragY=0,zoom=0,dragging=false,lx=0,ly=0,moved=0;
+canvas.addEventListener('pointerdown',e=>{dragging=true;moved=0;lx=e.clientX;ly=e.clientY;});
+addEventListener('pointerup',e=>{if(dragging&&moved<6)tapFlower(e);dragging=false;});
+addEventListener('pointermove',e=>{if(!dragging)return;moved+=Math.abs(e.clientX-lx)+Math.abs(e.clientY-ly);
+ dragX=clamp(dragX+(e.clientX-lx)*.004,-1.1,1.1);dragY=clamp(dragY+(e.clientY-ly)*.003,-.5,.6);lx=e.clientX;ly=e.clientY;});
+addEventListener('wheel',e=>{zoom=clamp(zoom+e.deltaY*.01,-7,9);},{passive:true});
+const ray=new THREE.Raycaster();
+function tapFlower(e){
+ const v=new THREE.Vector2(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);
+ ray.setFromCamera(v,camera);
+ const hit=ray.intersectObject(headMesh)[0]||ray.intersectObject(centreMesh)[0];
+ if(hit&&hit.instanceId!==undefined){flowerData[hit.instanceId].bloom=1;
+  for(let k=0;k<14;k++){const j=Math.floor(Math.random()*NF);flowerData[j].bloom=Math.max(flowerData[j].bloom,.55);}}
+}
+const phaseEl=document.getElementById('phase'),titleEl=document.getElementById('title');
+const phases=[[0,'golden hour'],[6,'the sun says goodbye'],[10.5,'and the garden starts to glow'],[15,'for you']];
+const clock=new THREE.Clock();let elapsed=0;
+function animate(){
+ requestAnimationFrame(animate);
+ const dt=Math.min(clock.getDelta(),.05);elapsed+=dt;
+ const t=elapsed%20,tn=t/20;
+ // sky + lights
+ const sky=skyAt(tn);scene.background=sky;scene.fog.color.copy(sky);
+ const day=1-ss((tn-.42)/.3),night=ss((tn-.55)/.25);
+ hemi.intensity=lerp(.32,.95,day);sunLight.intensity=2.3*day;moonLight.intensity=.85*night;
+ sunLight.color.setHSL(.09,.85,lerp(.62,.78,day));
+ const sunA=lerp(.9,-.25,ss(tn/.62));
+ sunMesh.position.set(Math.cos(sunA)*-55,Math.sin(sunA)*42,-48);
+ sunMesh.material.color.setHSL(.1,.9,lerp(.55,.72,day));
+ moonMesh.position.set(26,lerp(10,30,ss((tn-.55)/.35)),-52);moonMesh.material.opacity=night;
+ starMat.opacity=night*.95;
+ headMat.emissiveIntensity=night*.5;centreMesh.material.emissiveIntensity=night*.9;
+ // camera spiral down, settling facing the firefly text
+ const settle=ss(t/13),ang=lerp(-2.4,0,settle)+dragX;
+ const radius=lerp(34,19,settle)+zoom,height=lerp(20,4.6,settle)+dragY*6;
+ camera.position.set(Math.sin(ang)*radius,height,Math.cos(ang)*radius);
+ camera.lookAt(0,lerp(1,3.4,ss((t-12)/5)),-3);
+ // flowers sway + bloom decay
+ let dirty=false;
+ for(let i=0;i<NF;i++){const f=flowerData[i];
+  if(f.bloom>0){f.bloom=Math.max(0,f.bloom-dt*.35);dirty=true;}
+  if(i%3===Math.floor(elapsed*20)%3||f.bloom>0)setFlower(i,elapsed);}
+ headMesh.instanceMatrix.needsUpdate=true;centreMesh.instanceMatrix.needsUpdate=true;stemMesh.instanceMatrix.needsUpdate=true;
+ // fireflies
+ const form=ss((t-14.5)/3.2)*(1-ss((t-19.4)/.6));
+ ffMat.opacity=night*(0.55+form*.45);
+ for(let i=0;i<NFF;i++){const h=ffHome[i],tg=ffTarget[i];
+  const wx=h.x+Math.sin(elapsed*1.3+i)*.5,wy=h.y+Math.sin(elapsed*1.7+i*2.1)*.35,wz=h.z+Math.cos(elapsed*1.1+i)*.5;
+  ffPos[i*3]=lerp(wx,tg.x+Math.sin(elapsed*2+i)*.04,form);
+  ffPos[i*3+1]=lerp(wy,tg.y+Math.cos(elapsed*2.3+i)*.04,form);
+  ffPos[i*3+2]=lerp(wz,tg.z,form);}
+ ffGeo.attributes.position.needsUpdate=true;
+ hearts.forEach(h=>{h.material.opacity=form*.9;h.position.y+=Math.sin(elapsed+h.userData.p)*.0016;});
+ // captions
+ titleEl.style.opacity=t<5.5||t>18.8?1:0;
+ let cap='';for(const [pt,txt] of phases)if(t>=pt)cap=txt;
+ if(phaseEl.textContent!==cap)phaseEl.textContent=cap;
+ phaseEl.style.opacity=(t>5.5&&t<18.8)?.95:0;
+ renderer.render(scene,camera);
+}
+animate();
+</script></body></html>
